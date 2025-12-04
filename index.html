@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Statcast Interactive Scatterplot</title>
+    <style>
+      body { 
+        font-family: Arial; 
+        margin: 16px; 
+      }
+      h1 { 
+        font-size: 20px; 
+        margin-bottom: 6px; 
+      }
+      .controls { 
+        display: flex; 
+        gap: 12px; 
+        align-items: center; 
+        margin-bottom: 12px; 
+        flex-wrap: wrap; 
+      }
+      select, button { 
+        padding: 6px 8px; 
+        font-size: 14px; 
+      }
+      .chart-wrap {
+        padding: 12px;
+        border-radius: 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+      }
+      #chart { 
+        width: 100%; 
+      }
+      #legend {
+        width: 100%;
+        display: flex;
+        justify-content: center;
+      }
+
+      .tooltip {
+        position: absolute; 
+        pointer-events: none;
+        background: rgba(0, 0, 0, 0.75); 
+        color: white;
+        padding: 8px; 
+        border-radius: 4px; 
+        font-size: 12px;
+        display: none;
+      }
+
+      /* definition boxes */
+      #definitions {
+        margin-top: 20px;
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      .def-box {
+        background: white;
+        border: 1px solid #dddddd;
+        border-radius: 6px;
+        padding: 12px;
+        width: 260px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+      }
+      .def-title {
+        font-weight: bold;
+        margin-bottom: 6px;
+        font-size: 14px;
+      }
+      .def-text {
+        font-size: 13px;
+        color: #444444;
+        line-height: 1.35;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Interactive Scatterplot of 2025 MLB Statcast Data</h1>
+    <div class="controls">
+      <label>X-axis: <select id="xSelect"></select></label>
+      <label>Y-axis: <select id="ySelect"></select></label>
+      <label>Color:  <select id="cSelect"></select></label>
+      <label>Search Player: <input id="playerSearch" type="text" placeholder="Type a name..."></label>
+    </div>
+
+
+    <div class="chart-wrap">
+      <div id="chart"></div>
+      <div id="legend"></div>
+      <div id="definitions"></div>
+      <div id="credits" style="margin-top:12px; font-size:12px; color:#666666; text-align:center;">
+        Definitions from <a href="https://www.mlb.com/glossary/" target="_blank">MLB</a> 
+        and <a href="https://baseballsavant.mlb.com" target="_blank">Statcast</a>
+      </div>
+    </div>
+
+    <div class="tooltip" id="tooltip"></div>
+
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <script>
+      // want to make the labels clearer in the dropdowns
+      const LABELS = {
+          "player_age": "Player Age",
+          "ab": "At Bats",
+          "pa": "Plate Appearances",
+          "hit": "Hits",
+          "single": "Singles",
+          "double": "Doubles",
+          "triple": "Triples",
+          "home_run": "Home Runs",
+          "strikeout": "Strikeouts",
+          "walk": "Walks",
+          "k_percent": "Strikeout %",
+          "bb_percent": "Walk %",
+          "batting_avg": "Batting Average (BA)",
+          "slg_percent": "Slugging % (SLG)",
+          "on_base_percent": "On-Base % (OBP)",
+          "on_base_plus_slg": "On-Base + Slugging (OPS)",
+          "xba": "Expected Batting Average (xBA)",
+          "xslg": "Expected SLG (xSLG)",
+          "woba": "Weighted On-Base Average (wOBA)",
+          "xwoba": "Expected wOBA (xwOBA)",
+          "xobp": "Expected OBP (xOBP)",
+          "xiso": "Expected Isolated Power (xISO)",
+          "avg_swing_speed": "Avg. Swing Speed (mph)",
+          "fast_swing_rate": "Fast Swing Rate (%)",
+          "blasts_contact": "Blasts per Contact (%)",
+          "blasts_swing": "Blasts per Swing (%)",
+          "squared_up_contact": "Squared-Up per Contact (%)",
+          "squared_up_swing": "Squared-Up per Swing (%)",
+          "avg_swing_length": "Avg. Swing Length (ft)",
+          "swords": "Swords",
+          "attack_angle": "Attack Angle (°)",
+          "attack_direction": "Attack Direction (°)",
+          "ideal_angle_rate": "Ideal Attack Angle %",
+          "vertical_swing_path": "Swing Path Tilt (°)",
+          "exit_velocity_avg": "Avg. Exit Velo (mph)",
+          "launch_angle_avg": "Avg. Launch Angle (°)",
+          "sweet_spot_percent": "Launch Angle Sweet-Spot %",
+          "barrel_batted_rate": "Barrel Rate (%)",
+          "hard_hit_percent": "Hard Hit %",
+          "avg_best_speed": "Average Best Speed (EV50)",
+          "avg_hyper_speed": "Average Hyper Speed (Adjusted EV)",
+          "whiff_percent": "Whiff %",
+          "swing_percent": "Swing %"
+      };
+      const display = k => LABELS[k] || k;
+
+      // helpful for people who aren't necessaryily baseball- or statcast-savvy
+      const STAT_DEFINITIONS = {
+        // these definitions come from https://www.mlb.com/glossary/ and the glossary section of any Statcast (https://baseballsavant.mlb.com/) leaderboard
+        player_age: "How old the player was on July 1st of the season.",
+        ab: "When a batter reaches base via a fielder's choice, hit or an error (not including catcher's interference) or when a batter is put out on a non-sacrifice.",
+        pa: "A batter's turn at the plate. Each completed turn batting is one plate appearance.",
+        hit: "When a batter strikes the baseball into fair territory and reaches base without doing so via an error or a fielder's choice.",
+        single: "When a batter hits the ball and reaches first base without the help of an intervening error or attempt to put out another baserunner.",
+        double: "When a batter hits the ball into play and reaches second base without the help of an intervening error or attempt to put out another baserunner.",
+        triple: "When a batter hits the ball into play and reaches third base without the help of an intervening error or attempt to put out another baserunner.",
+        home_run: "When a batter hits a fair ball and scores on the play without being put out or without the benefit of an error.",
+        strikeout: "When a pitcher throws any combination of three swinging or looking strikes to a hitter.",
+        walk: "When a pitcher throws four pitches out of the strike zone, none of which are swung at by the hitter.",
+        k_percent: "The frequency with which a batter strikes out, as determined by total strikeouts divided by total plate appearances.",
+        bb_percent: "The frequency with which a batter walks, as determined by total walks divided by total plate appearances.",
+        batting_avg: "Determined by dividing a player's hits by his total at-bats",
+        slg_percent: "The total number of bases a player records per at-bat. The formula for slugging percentage is: (1B + 2Bx2 + 3Bx3 + HRx4)/AB.",
+        on_base_percent: "How frequently a batter reaches base per plate appearance.",
+        on_base_plus_slg: "Adds on-base percentage and slugging percentage to get one number that unites the two.",
+        xba: "A Statcast metric that measures the likelihood that a batted ball will become a hit. Each batted ball is assigned an xBA based on how often comparable balls -- in terms of exit velocity, launch angle and, on certain types of batted balls, Sprint Speed -- have become hits since Statcast was implemented Major League wide in 2015.",
+        xslg: "Formulated using exit velocity, launch angle and, on certain types of batted balls, Sprint Speed. In the same way that each batted ball is assigned an expected batting average, every batted ball is given a single, double, triple and home run probability based on the results of comparable batted balls since Statcast was implemented Major League wide in 2015. The single, double, triple and home run probabilities for an individual batted ball are plugged into the formula for slugging percentage -- (1B + 2Bx2 + 3Bx3 + HRx4)/AB) -- to get a player's Expected Slugging Percentage on said batted ball.",
+        woba: "A version of on-base percentage that accounts for how a player reached base -- instead of simply considering whether a player reached base. The value for each method of reaching base is determined by how much that event is worth in relation to projected runs scored (example: a double is worth more than a single). Formula: Where \"factor\" indicates the adjusted run expectancy of a batting event in the context of the season as a whole: (unintentional BB factor x unintentional BB + HBP factor x HBP + 1B factor x 1B + 2B factor x 2B + 3B factor x 3B + HR factor x HR)/(AB + unintentional BB + SF + HBP).",
+        xwoba: "Formulated using exit velocity, launch angle and, on certain types of batted balls, Sprint Speed. In the same way that each batted ball is assigned an expected batting average, every batted ball is given a single, double, triple and home run probability based on the results of comparable batted balls since Statcast was implemented Major League wide in 2015. All hit types are valued in the same fashion for xwOBA as they are in the formula for standard wOBA: (unintentional BB factor x unintentional BB + HBP factor x HBP + 1B factor x 1B + 2B factor x 2B + 3B factor x 3B + HR factor x HR)/(AB + unintentional BB + SF + HBP), where \"factor\" indicates the adjusted run expectancy of a batting event in the context of the season as a whole.",
+        xobp: "Formulated using exit velocity, launch angle and, on certain types of batted balls, Sprint Speed. The hit probability is plugged into the on-base percentage formula.",
+        xiso: "Formulated using exit velocity, launch angle and, on certain types of batted balls, Sprint Speed. In the same way that each batted ball is assigned an expected batting average, every batted ball is given a single, double, triple and home run probability based on the results of comparable batted balls since Statcast was implemented Major League wide in 2015. ISO measures the raw power of a hitter by taking only extra-base hits -- and the type of extra-base hit -- into account. (1x2B + 2x3B + 3xHR) / At-bats",
+        avg_swing_speed: "Measured at the sweet-spot of the bat. Average bat speed is the average of the top 90% of a player's swings.",
+        fast_swing_rate: "The percentage of all of a batter's swings that reached 75 MPH.",
+        blasts_contact: "A blast is when a batter squares up a ball and does so with a high bat speed (>75mph). Any swing that is at least 80% squared up is considered to have been \"a squared-up swing.\" A swing that is 60% squared up, for example, tells you that the batter attained 60% of the maximum possible exit velocity available to him, based on the speed of the swing and pitch. Data observation has told us that it's only possible to attain that maximum possible exit velocity when a ball hits the sweet spot of the bat, approximately 4 to 9 inches from the head of the bat. Blasts per Contact measures the rate of blasts per times the batter hit the ball.",
+        blasts_swing: "A blast is when a batter squares up a ball and does so with a high bat speed (>75mph). Any swing that is at least 80% squared up is considered to have been \"a squared-up swing.\" A swing that is 60% squared up, for example, tells you that the batter attained 60% of the maximum possible exit velocity available to him, based on the speed of the swing and pitch. Data observation has told us that it's only possible to attain that maximum possible exit velocity when a ball hits the sweet spot of the bat, approximately 4 to 9 inches from the head of the bat. Blasts per Swing measures the rate of blasts per times the batter swung.",
+        squared_up_contact: "Any swing that is at least 80% squared up is considered to have been \"a squared-up swing.\" A swing that is 60% squared up, for example, tells you that the batter attained 60% of the maximum possible exit velocity available to him, based on the speed of the swing and pitch. Data observation has told us that it's only possible to attain that maximum possible exit velocity when a ball hits the sweet spot of the bat, approximately 4 to 9 inches from the head of the bat. Squared-Up per Contact measures the rate of blasts per times the batter hit the ball.",
+        squared_up_swing: "Any swing that is at least 80% squared up is considered to have been \"a squared-up swing.\" A swing that is 60% squared up, for example, tells you that the batter attained 60% of the maximum possible exit velocity available to him, based on the speed of the swing and pitch. Data observation has told us that it's only possible to attain that maximum possible exit velocity when a ball hits the sweet spot of the bat, approximately 4 to 9 inches from the head of the bat. Squared-Up per Swing measures the rate of blasts per times the batter swung.",
+        avg_swing_length: "Calculated in terms of feet the bat traveled during the swing, specifically laid out like this: The total (sum) distance (in feet) traveled by the barrel of the bat in X/Y/Z space, from the start of bat tracking data (generally around 150 ms), up until impact point.",
+        swords: "For a swing to qualify as a sword, it must fulfill each of the following requirements: (1) The pitch must be a swinging strike (no fouls), (2) The bat must cross the front face of home plate, (3) The swing must be an \"incomplete swing,\" defined as a swing where the head of the bat crosses a line set at 5 inches ahead of the front of the plate but does not return back through it, (4) The swing must have bat speed that is in the 10th percentile or lower, to make clear that the swing ended up being without serious intent, and (5) The swing must be no more than 20 mph in the final tracked frames, to avoid \"full swings\"",
+        attack_angle: "Measures the vertical direction that the sweet spot of the bat is traveling at the moment it hits the baseball. Statcast's attack angle metric is reported at the point of contact specifically (or the point where the bat and ball cross paths, in the case of a swing-and-miss). It measures the angle the bat is moving relative to the ground.",
+        attack_direction: "Measures the horizontal direction that the sweet spot of the bat is moving at the point of contact with the baseball (or the point the bat and ball cross paths on a swing-and-miss). An attack direction of 0° means the barrel of the bat is traveling straight toward center field when the hitter makes contact, while a higher angle reflects a more extreme pull/oppo attack direction. A negative value means the batter tends towards the pull direction.",
+        ideal_angle_rate: "A ball is hit at an \"Ideal Attack Angle,\" per Statcast, when it is hit with a 5-20° Attack Angle.",
+        vertical_swing_path: "A metric that tells you the shape of a hitter's swing on the way toward contact. The tilt of the swing is defined as the vertical angle formed by the bat path compared to the ground. The lower the angle of the swing path, the flatter the swing, and the higher the angle, the steeper the swing path. A swing tilt of 0° would represent a perfectly flat swing (i.e. parallel to the ground), while a swing tilt of 90° would represent a true \"golf\" swing.",
+        exit_velocity_avg: "Exit Velocity measures the speed of the baseball as it comes off the bat, immediately after a batter makes contact. This is tracked for all Batted Ball Events -- outs, hits and errors. Average Exit Velocity is calculated by dividing the sum of all Exit Velocities by all Batted Ball Events.",
+        launch_angle_avg: "Launch Angle measures the vertical angle, in degrees, at which the ball leaves a player's bat after being hit. A launch angle of zero degrees would represent a ball hit straight back off the bat, parallel to the ground, while positive launch angles represent batted balls hit higher into the air and negative launch angles represent batted balls hit down toward the ground. Average launch angle is based on the launch angles of all his Batted Ball Events, excluding bunts.",
+        sweet_spot_percent: "How often a batter produces a batted-ball event in the launch angle sweet-spot zone of 8-32 degrees",
+        barrel_batted_rate: "To be Barreled, a batted ball requires an exit velocity of at least 98 mph. At that speed, balls struck with a launch angle between 26-30 degrees always garner Barreled classification. For every mph over 98, the range of launch angles expands. For example: A ball traveling 99 mph always earns 'Barreled' status when struck between 25-31 degrees. Add one more mph -- to reach 100 -- and the range grows another three degrees, to 24-33. Every additional mph over 100 increases the range another two to three degrees until an exit velocity of 116 mph is reached. At that threshold, the Barreled designation is assigned to any ball with a launch angle between eight and 50 degrees.",
+        hard_hit_percent: "Statcast defines a 'hard-hit ball' as one hit with an exit velocity of 95 mph or higher, and a player's \"hard-hit rate\" is simply showing the percentage of batted balls that were hit at 95 mph or more.",
+        avg_best_speed: "An average of the hardest 50% of a batter's batted balls.",
+        avg_hyper_speed: "Averages the maximum of 88 and the actual exit velocity of each batted ball event.",
+        whiff_percent: "The rate at which a batter swings and misses. Calculated by dividing swings and misses by total swings.",
+        swing_percent: "The rate at which a batter swings. Calculated by dividing swings by total pitches seen."
+      };
+
+      // template for the three definitions that will be displayed on screen
+      function statDefinitionHTML(key) {
+        return `
+          <div class="def-box">
+            <div class="def-title">${display(key)}</div>
+            <div class="def-text">${STAT_DEFINITIONS[key] || "Definition coming soon."}</div>
+          </div>
+        `; // added the definition coming soon as a fallback incase i forgot one or add more
+      }
+
+      // change the boxes to match the selected stats
+      function updateDefinitions() {
+        const xKey = xSelect.value;
+        const yKey = ySelect.value;
+        const cKey = cSelect.value;
+
+        document.getElementById("definitions").innerHTML =
+          statDefinitionHTML(xKey) +
+          statDefinitionHTML(yKey) +
+          statDefinitionHTML(cKey);
+      }
+
+      const margin = { 
+        top: 20, 
+        right: 20, 
+        bottom: 48, 
+        left: 64 
+      };
+      const width = 920 - margin.left - margin.right;
+      const height = 520 - margin.top - margin.bottom;
+
+      const excludeCols = ["player_id", "year", "last_name, first_name"]; // columns that are useless on scatterplots or are text
+
+      const svg = d3.select('#chart')
+        .append('svg')
+        .attr('width', width + margin.left + margin.right)
+        .attr('height', height + margin.top + margin.bottom)
+        .style('max-width','100%')
+        .append('g')
+        .attr('transform', `translate(${margin.left},${margin.top})`);
+
+      svg.append('g').attr('class','x-axis').attr('transform', `translate(0,${height})`);
+      svg.append('g').attr('class','y-axis');
+
+      const xLabel = svg.append('text').attr('class','x-label').attr('text-anchor','middle').attr('x', width/2).attr('y', height + 38);
+      const yLabel = svg.append('text').attr('class','y-label').attr('text-anchor','middle').attr('transform', `rotate(-90)`).attr('x', -height / 2).attr('y', -48);
+
+      const tooltip = d3.select('#tooltip');
+      const xSelect = document.getElementById('xSelect');
+      const ySelect = document.getElementById('ySelect');
+      const cSelect = document.getElementById('cSelect');
+
+      let rawData = [];
+      let numericColumns = [];
+      let currentColorScale = null;
+      let searchQuery = "";
+
+      // test if the column's values are numbers
+      function isNumericColumn(values){
+        const parsed = values.map(v => { 
+          const n = parseFloat(v); 
+          return (v === '' || v == null) ? NaN : n; 
+        });
+        return (parsed.filter(d => !isNaN(d)).length / values.length) == 1;
+      }
+
+      // make the dropdowns
+      function populateDropdowns(cols){
+        const usable = cols.filter(c => !excludeCols.includes(c)); // get rid of the bad columns from before
+        [xSelect, ySelect, cSelect].forEach(select => select.innerHTML = '');
+
+        usable.forEach(c => {
+          xSelect.add(new Option(display(c),c));
+          ySelect.add(new Option(display(c),c));
+          cSelect.add(new Option(display(c),c));
+        });
+
+        xSelect.value = 'avg_swing_speed';
+        ySelect.value = 'exit_velocity_avg';
+        cSelect.value = 'barrel_batted_rate'; // i think these are a good starting point for this viz
+
+        [xSelect, ySelect, cSelect].forEach(sel =>
+          sel.addEventListener('change', () => { 
+            render(); 
+            updateDefinitions(); 
+          })
+        );
+      }
+
+      // make the legend for the color scale
+      function drawColorLegend(extent, key){
+        const legend = d3.select("#legend");
+        legend.html("");
+
+        const container = legend.node().getBoundingClientRect();
+        const maxWidth = Math.max(160, Math.min(container.width - 40, 340));
+        const w = maxWidth;
+        const h = 16;
+
+        const svgLeg = legend.append("svg")
+          .attr("width", w + 50)
+          .attr("height", 55);
+
+        const gradient = svgLeg.append("defs")
+          .append("linearGradient")
+          .attr("id", "legendGradient")
+          .attr("x1", "0%").attr("y1", "0%")
+          .attr("x2", "100%").attr("y2", "0%");
+
+        const steps = 10;
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          gradient.append("stop")
+            .attr("offset", `${t*100}%`)
+            .attr("stop-color", d3.interpolateViridis(t));
+        }
+
+        svgLeg.append("rect")
+          .attr("x", 20)
+          .attr("y", 18)
+          .attr("width", w)
+          .attr("height", h)
+          .style("fill", "url(#legendGradient)");
+
+        const scale = d3.scaleLinear().domain(extent).range([20, 20 + w]);
+        const axis = d3.axisBottom(scale).ticks(5);
+
+        svgLeg.append("g")
+          .attr("transform", `translate(0, ${18 + h})`)
+          .call(axis);
+
+        svgLeg.append("text")
+          .attr("x", 20)
+          .attr("y", 12)
+          .attr("font-size", 12)
+          .style("font-weight", "600")
+          .text(display(key));
+      }
+
+      function render(){
+        if (!rawData.length) {
+          return;
+        } // failsafe
+
+        const xKey = xSelect.value;
+        const yKey = ySelect.value;
+        const cKey = cSelect.value;
+        
+        // data prep
+        const data = rawData.map(d => {
+          const obj = {...d};
+          numericColumns.forEach(col => { 
+            const n = parseFloat(d[col]); 
+            obj[col] = isNaN(n)? null : n; 
+          });
+          return obj;
+        }).filter(d => d[xKey] != null && d[yKey] != null);
+
+        const xScale = d3.scaleLinear().domain(d3.extent(data, d=>d[xKey])).nice().range([0, width]);
+        const yScale = d3.scaleLinear().domain(d3.extent(data, d=>d[yKey])).nice().range([height, 0]);
+
+        const cVals = data.map(d=>d[cKey]).filter(v=>v!=null);
+        if (cVals.length) {
+          const cExtent = d3.extent(cVals);
+          currentColorScale = d3.scaleSequential().domain(cExtent).interpolator(d3.interpolateViridis);
+          drawColorLegend(cExtent, cKey);
+        } 
+        else {
+          currentColorScale = () => '#bbb';
+        }
+
+        svg.selectAll('circle.player').data(data).join(
+          enter => enter.append('circle').attr('class', 'player')
+            .attr('cx', d => xScale(d[xKey]))
+            .attr('cy', d => yScale(d[yKey]))
+            .attr('r', 4.5).attr('opacity', 0.9)
+            .style('fill', d => currentColorScale(d[cKey]))
+            .style('stroke', 'black')
+            .style('stroke-width', 0) // gonna use this in a few lines for a hover effect
+            .style('cursor', 'pointer')
+            .on('mouseenter', (event, d) => {
+                d3.select(event.currentTarget)
+                  .transition().duration(80)
+                  .style('stroke-width', 2); // i used it here
+                showTooltip(event, d);
+            })
+            .on('mousemove', moveTooltip)
+            .on('mouseleave', (event, d) => {
+                d3.select(event.currentTarget)
+                  .transition().duration(80)
+                  .style('stroke-width', 0); // and then here
+                hideTooltip();
+            })
+            .on("click", (event, d) => {
+                const id = d.player_id;
+                if (id) {
+                    window.open(`https://baseballsavant.mlb.com/savant-player/${id}`, "_blank"); // on click, open new tab to savant page
+                }
+            }),
+          update => update.transition().duration(600)
+            .attr('cx', d => xScale(d[xKey]))
+            .attr('cy', d => yScale(d[yKey]))
+            .style('fill', d => currentColorScale(d[cKey])),
+          exit => exit.transition().duration(300).attr('r', 0).remove()
+        );
+
+        svg.select('.x-axis').transition().duration(600).call(d3.axisBottom(xScale));
+        svg.select('.y-axis').transition().duration(600).call(d3.axisLeft(yScale));
+
+        xLabel.text(display(xKey));
+        yLabel.text(display(yKey));
+      }
+
+      function showTooltip(event, d){
+        const xKey = xSelect.value;
+        const yKey = ySelect.value;
+        const cKey = cSelect.value;
+
+        const rawName = d["last_name, first_name"] || "";
+        let name = rawName;
+        if(rawName.includes(",")) {
+          const parts = rawName.split(",");
+          name = `${parts[1].trim()} ${parts[0].trim()}`;
+        } // gotta reformat our names to be First Last instead of Last, First
+
+        let html = `<div><strong>${name}</strong></div>`;
+        html += `<div>${display(xKey)}: ${formatVal(d[xKey], xKey)}</div>`; // formatting helps with rounding mostly
+        html += `<div>${display(yKey)}: ${formatVal(d[yKey], yKey)}</div>`;
+        if (cKey && d[cKey] != null) {
+            html += `<div>${display(cKey)}: ${formatVal(d[cKey], cKey)}</div>`;
+        }
+
+        tooltip.html(html).style('display', 'block');
+        moveTooltip(event);
+      }
+
+      function moveTooltip(event){ 
+        tooltip.style('left', (event.pageX + 12) + 'px').style('top', (event.pageY + 12) + 'px'); 
+      }
+      function hideTooltip(){ 
+        tooltip.style('display', 'none'); 
+      }
+      const FORMAT_RULES = {
+        // whole numbers
+        player_age: v => Math.round(v), // baseball has a weird quirk called "baseball age" where a player's listed age is often only what it was on july 1st
+        ab: v => Math.round(v),
+        pa: v => Math.round(v),
+        hit: v => Math.round(v),
+        single: v => Math.round(v),
+        double: v => Math.round(v),
+        triple: v => Math.round(v),
+        home_run: v => Math.round(v),
+        strikeout: v => Math.round(v),
+        walk: v => Math.round(v),
+        swords: v => Math.round(v),
+
+        // rate stats that aren't generally displayed with a % symbol are usually 3 decimals
+        batting_avg: v => v.toFixed(3),
+        slg_percent: v => v.toFixed(3),
+        on_base_percent: v => v.toFixed(3),
+        on_base_plus_slg: v => v.toFixed(3),
+        xba: v => v.toFixed(3),
+        xslg: v => v.toFixed(3),
+        woba: v => v.toFixed(3),
+        xwoba: v => v.toFixed(3),
+        xobp: v => v.toFixed(3),
+        xiso: v => v.toFixed(3),
+
+        // percent stats are usually 1 decimal
+        k_percent: v => v.toFixed(1),
+        bb_percent: v => v.toFixed(1),
+        avg_swing_speed: v => v.toFixed(1),
+        fast_swing_rate: v => v.toFixed(1),
+        blasts_contact: v => v.toFixed(1),
+        blasts_swing: v => v.toFixed(1),
+        squared_up_contact: v => v.toFixed(1),
+        squared_up_swing: v => v.toFixed(1),
+        avg_swing_length: v => v.toFixed(1),
+        attack_angle: v => v.toFixed(1),
+        attack_direction: v => v.toFixed(1),
+        ideal_angle_rate: v => v.toFixed(1),
+        vertical_swing_path: v => v.toFixed(1),
+        exit_velocity_avg: v => v.toFixed(1),
+        launch_angle_avg: v => v.toFixed(1),
+        sweet_spot_percent: v => v.toFixed(1),
+        barrel_batted_rate: v => v.toFixed(1),
+        hard_hit_percent: v => v.toFixed(1),
+        avg_best_speed: v => v.toFixed(1),
+        avg_hyper_speed: v => v.toFixed(1),
+        whiff_percent: v => v.toFixed(1),
+        swing_percent: v => v.toFixed(1)
+      };
+      function formatVal(v, key){
+        if (v == null) {
+          return '—';
+        }
+        if (typeof v !== 'number') {
+          return v;
+        } // failsafes
+
+        // use formatting rule if it exists
+        if (FORMAT_RULES[key]) {
+          return FORMAT_RULES[key](v);
+        }
+
+        // use 2 decimals if i forgot the rule
+        return (Math.round((v + Number.EPSILON) * 100) / 100).toFixed(2);
+      }
+
+      // search bar functionality
+      function updateSearchHighlight() {
+        const circles = svg.selectAll("circle.player");
+
+        if (!searchQuery) {
+          // clear highlighting
+          circles.transition().duration(200)
+            .style("opacity", 0.9);
+          return;
+        }
+          
+        // be able to search for a first or last name
+        circles.each(function(d) {
+          const raw = d["last_name, first_name"] || "";
+          let name = raw;
+
+          // convert to first last
+          if (raw.includes(",")) {
+            const parts = raw.split(",");
+            name = `${parts[1].trim()} ${parts[0].trim()}`.toLowerCase();
+          } 
+          else {
+            name = raw.toLowerCase();
+          }
+
+          const match = name.includes(searchQuery);
+          d3.select(this).transition().duration(150)
+            .style("opacity", match ? 1.0 : 0.15); // update the dots that don't match to have low opacity
+        });
+      }
+
+      d3.csv("statcast2025.csv").then(data => {
+        rawData = data;
+        const cols = data.columns;
+        numericColumns = cols.filter(c => isNumericColumn(data.map(d=>d[c])));
+        populateDropdowns(cols);
+        document.getElementById("playerSearch")
+          .addEventListener("input", e => {
+              searchQuery = e.target.value.toLowerCase().trim();
+              updateSearchHighlight();
+          });
+
+        render();
+        updateDefinitions();
+      });
+
+    </script>
+  </body>
+</html>
